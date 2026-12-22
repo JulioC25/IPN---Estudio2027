@@ -1,0 +1,308 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Red de seguridad global: denegar todo por defecto
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitivas globales
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerRead(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isOptionalIsoDate(val) {
+      return val is string && (val.size() == 0 || (val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$')));
+    }
+
+    // Validadores de entidad (Blueprints)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'email', 'targetExamDate', 'dailyGoalMinutes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'email', 'targetExamDate', 'dailyGoalMinutes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 160
+        && isIsoDate(data.targetExamDate)
+        && data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 15 && data.dailyGoalMinutes <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAreaProgress(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'areaId', 'status', 'startDate', 'lastReviewDate', 'nextReviewDate',
+          'confidence', 'practiceCorrect', 'practiceTotal', 'completedCriteria', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'areaId', 'status', 'startDate', 'lastReviewDate', 'nextReviewDate',
+          'confidence', 'practiceCorrect', 'practiceTotal', 'completedCriteria', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 3 && data.areaId.size() <= 16 && data.areaId.matches('^[a-zA-Z0-9._\\-]+$')
+        && data.status in ['pendiente', 'en_curso', 'dominada']
+        && isOptionalIsoDate(data.startDate)
+        && isOptionalIsoDate(data.lastReviewDate)
+        && isOptionalIsoDate(data.nextReviewDate)
+        && data.confidence is int && data.confidence >= 0 && data.confidence <= 5
+        && data.practiceCorrect is int && data.practiceCorrect >= 0 && data.practiceCorrect <= 5000
+        && data.practiceTotal is int && data.practiceTotal >= 0 && data.practiceTotal <= 5000
+        && data.practiceCorrect <= data.practiceTotal
+        && data.completedCriteria is list && data.completedCriteria.size() <= 15
+        && (data.completedCriteria.size() == 0 || (data.completedCriteria[0] is string && data.completedCriteria[0].size() <= 64))
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFlashcardState(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'areaId', 'stage', 'dueDate', 'lastRating', 'reviewCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'areaId', 'stage', 'dueDate', 'lastRating', 'reviewCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 3 && data.areaId.size() <= 16 && data.areaId.matches('^[a-zA-Z0-9._\\-]+$')
+        && data.stage is int && data.stage in [1, 3, 7, 14]
+        && isIsoDate(data.dueDate)
+        && data.lastRating in ['dificil', 'bien', 'facil']
+        && data.reviewCount is int && data.reviewCount >= 1 && data.reviewCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarCheck(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'weekNumber', 'completedSlots', 'saturdayDone', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'weekNumber', 'completedSlots', 'saturdayDone', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.weekNumber is int && data.weekNumber >= 1 && data.weekNumber <= 25
+        && data.completedSlots is list && data.completedSlots.size() <= 7
+        && (data.completedSlots.size() == 0 || (data.completedSlots[0] is string && data.completedSlots[0].size() <= 16))
+        && data.saturdayDone is bool
+        && data.notes is string && data.notes.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectScores(scores) {
+      return scores is map
+        && scores.keys().hasOnly([
+          'matematicas', 'competencia_escrita', 'competencia_lectora',
+          'quimica', 'fisica', 'historia', 'ingles', 'biologia'
+        ])
+        && (!('matematicas' in scores) || (scores.matematicas is int && scores.matematicas >= 0 && scores.matematicas <= 37))
+        && (!('competencia_escrita' in scores) || (scores.competencia_escrita is int && scores.competencia_escrita >= 0 && scores.competencia_escrita <= 20))
+        && (!('competencia_lectora' in scores) || (scores.competencia_lectora is int && scores.competencia_lectora >= 0 && scores.competencia_lectora <= 20))
+        && (!('quimica' in scores) || (scores.quimica is int && scores.quimica >= 0 && scores.quimica <= 17))
+        && (!('fisica' in scores) || (scores.fisica is int && scores.fisica >= 0 && scores.fisica <= 17))
+        && (!('historia' in scores) || (scores.historia is int && scores.historia >= 0 && scores.historia <= 10))
+        && (!('ingles' in scores) || (scores.ingles is int && scores.ingles >= 0 && scores.ingles <= 10))
+        && (!('biologia' in scores) || (scores.biologia is int && scores.biologia >= 0 && scores.biologia <= 9));
+    }
+
+    function isValidSimulacro(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'type', 'title', 'date', 'durationMinutes', 'totalItems',
+          'totalCorrect', 'scoresBySubject', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'type', 'title', 'date', 'durationMinutes', 'totalItems',
+          'totalCorrect', 'scoresBySubject', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.type in ['diagnostico', 'parcial', 'completo', 'mini']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isIsoDate(data.date)
+        && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 300
+        && data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 200
+        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= data.totalItems
+        && isValidSubjectScores(data.scoresBySubject)
+        && data.notes is string && data.notes.size() <= 1500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMilestone(data, userId) {
+      return data.keys().hasAll(['ownerId', 'done', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'done', 'note', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.done is bool
+        && data.note is string && data.note.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Colección principal de usuarios (PII estrictamente aislada)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerRead(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'targetExamDate', 'dailyGoalMinutes', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /areaProgress/{areaDocId} {
+        allow get: if isValidId(userId) && isValidId(areaDocId) && isOwnerRead(userId);
+        allow list: if isValidId(userId) && isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(areaDocId)
+          && isVerifiedOwner(userId)
+          && isValidAreaProgress(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isValidId(userId) && isValidId(areaDocId)
+          && isVerifiedOwner(userId)
+          && isValidAreaProgress(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().areaId == existing().areaId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'startDate', 'lastReviewDate', 'nextReviewDate',
+            'confidence', 'practiceCorrect', 'practiceTotal',
+            'completedCriteria', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(areaDocId) && isVerifiedOwner(userId);
+      }
+
+      match /flashcardState/{cardId} {
+        allow get: if isValidId(userId) && isValidId(cardId) && isOwnerRead(userId);
+        allow list: if isValidId(userId) && isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(cardId)
+          && isVerifiedOwner(userId)
+          && isValidFlashcardState(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isValidId(userId) && isValidId(cardId)
+          && isVerifiedOwner(userId)
+          && isValidFlashcardState(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().areaId == existing().areaId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'stage', 'dueDate', 'lastRating', 'reviewCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(cardId) && isVerifiedOwner(userId);
+      }
+
+      match /calendarChecks/{weekId} {
+        allow get: if isValidId(userId) && isValidId(weekId) && isOwnerRead(userId);
+        allow list: if isValidId(userId) && isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(weekId)
+          && isVerifiedOwner(userId)
+          && isValidCalendarCheck(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isValidId(userId) && isValidId(weekId)
+          && isVerifiedOwner(userId)
+          && isValidCalendarCheck(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().weekNumber == existing().weekNumber
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'completedSlots', 'saturdayDone', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(weekId) && isVerifiedOwner(userId);
+      }
+
+      match /simulacros/{simId} {
+        allow get: if isValidId(userId) && isValidId(simId) && isOwnerRead(userId);
+        allow list: if isValidId(userId) && isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(simId)
+          && isVerifiedOwner(userId)
+          && isValidSimulacro(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isValidId(userId) && isValidId(simId)
+          && isVerifiedOwner(userId)
+          && isValidSimulacro(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'type', 'title', 'date', 'durationMinutes', 'totalItems',
+            'totalCorrect', 'scoresBySubject', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(simId) && isVerifiedOwner(userId);
+      }
+
+      match /adminMilestones/{milestoneId} {
+        allow get: if isValidId(userId) && isValidId(milestoneId) && isOwnerRead(userId);
+        allow list: if isValidId(userId) && isOwnerRead(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(milestoneId)
+          && isVerifiedOwner(userId)
+          && isValidAdminMilestone(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentUser(userId);
+        allow update: if isValidId(userId) && isValidId(milestoneId)
+          && isVerifiedOwner(userId)
+          && isValidAdminMilestone(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'done', 'note', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(milestoneId) && isVerifiedOwner(userId);
+      }
+    }
+  }
+}

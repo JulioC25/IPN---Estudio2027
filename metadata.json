@@ -1,0 +1,6 @@
+{
+  "name": "Plan Admisión IPN 2027 (Guía 2026)",
+  "description": "Plataforma interactiva estilo Khan Academy para organizar el estudio del examen de admisión IPN 2027 (área IyCFM), con tarjetas de repaso espaciado, quizzes por área, checklists, calendario de 25 semanas y registro de simulacros sincronizados en la nube.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
